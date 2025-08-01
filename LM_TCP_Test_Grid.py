@@ -58,7 +58,7 @@ class Config:
     # Parameter definitions
     PARAMS = [
         ("Frequency", "10:", 20, 150, "FREQ"),
-        ("Mark Speed", "3:", 1000, 3000, "SPEED"),
+        ("Mark Speed", "3:", 1000, 3000, "SPEED"),  # Back to original
         ("PWM%", "13:", 40, 100, "PWM%"),
         ("Angle", None, 45, 90, "ANGLE"),
         ("Distance", None, 0.01, 0.04, "DIST")
@@ -176,7 +176,54 @@ class Utils:
 
     @staticmethod
     def patch_field_values(buffer, field_code, new_values):
+        # Search for field code at the beginning of a line
+        search_pattern = f"\n{field_code}".encode('ascii')
+        field_code_length = len(field_code.encode('ascii'))
+        offsets = []
+        idx = 0
+
+        while len(offsets) < Config.LAYER_COUNT:
+            pos = buffer.find(search_pattern, idx)
+            if pos == -1: break
+            # Store the position after the newline (where field code starts)
+            offsets.append(pos + 1)  # +1 to skip the newline
+            idx = pos + len(search_pattern)
+
+        # If we didn't find enough with newline prefix, try searching from start of buffer
+        if len(offsets) < Config.LAYER_COUNT:
+            field_bytes = field_code.encode('ascii')
+            if buffer.startswith(field_bytes):
+                offsets.insert(0, 0)  # Add position 0 if buffer starts with field code
+
+        for off, val in zip(offsets, new_values):
+            # Find the start of the value (after the field code)
+            value_start = off + field_code_length
+
+            # Find the end of the line
+            line_end = buffer.find(b'\n', value_start)
+            if line_end == -1:
+                line_end = len(buffer)
+
+            # Calculate the exact length of the original value field
+            original_value_length = line_end - value_start
+
+            # Format new value to 6 decimal places
+            new_value = f"{val:.6f}"
+
+            # Ensure we maintain the exact same field length
+            if len(new_value) < original_value_length:
+                # Pad with spaces to maintain exact length
+                new_value = new_value.ljust(original_value_length)
+            elif len(new_value) > original_value_length:
+                # Truncate if too long (shouldn't happen with proper templates)
+                new_value = new_value[:original_value_length]
+
+            # Replace exactly the original value area, preserving the newline
+            buffer[value_start:line_end] = new_value.encode('ascii')
+
+        return buffer
         field_bytes = field_code.encode('ascii')
+        field_code_length = len(field_bytes)
         offsets = []
         idx = 0
         while len(offsets) < Config.LAYER_COUNT:
@@ -184,9 +231,21 @@ class Utils:
             if pos == -1: break
             offsets.append(pos)
             idx = pos + len(field_bytes)
-        for off, val in zip(offsets, new_values):
-            vstr = f"{val:.6f}".ljust(13)
-            buffer[off + 3:off + 3 + 13] = vstr.encode('ascii')
+
+        print(f"Found {len(offsets)} occurrences of field code '{field_code}'")
+        if len(offsets) > 0:
+            print(f"First occurrence at offset: {offsets[0]}")
+
+        for i, (off, val) in enumerate(zip(offsets, new_values)):
+            if is_integer:
+                # Format as integer for mark speed
+                vstr = f"{int(val)}".ljust(13)
+            else:
+                # Format as float for other parameters
+                vstr = f"{val:.6f}".ljust(13)
+
+            print(f"Patching offset {off} with value: '{vstr.strip()}'")
+            buffer[off + field_code_length:off + field_code_length + 13] = vstr.encode('ascii')
         return buffer
 
     @staticmethod
